@@ -87,3 +87,8 @@ test('a follow-up still works when the AI drops out mid-conversation', async () 
   const next = await call(token, 'POST', '/chat', { text: 'what about 90000', conversationId: first.conversationId });
   assert.match(next.message.content, /Not this month/);
 });
+
+test('the AI is told an unknown debt is unknown, not zero', async () => {
+  await ask([say('Hello.')]);
+  assert.match(seen[0].messages[0].content, /"total_debt_owed":"not told"/);
+});

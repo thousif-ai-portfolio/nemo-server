@@ -16,7 +16,7 @@ async function complete(ai: NonNullable<ReturnType<typeof aiConfig>>, messages: 
     if (i) await new Promise((done) => setTimeout(done, 400 * i));
     const model = models[i % models.length];
     try {
-      const res = await fetch(`${ai.url}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${ai.key}` }, body: JSON.stringify({ model, messages, tools: TOOLS, temperature: 0.4 }), signal: AbortSignal.timeout(Math.max(1, Math.min(12_000, until - Date.now()))) });
+      const res = await fetch(`${ai.url}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${ai.key}` }, body: JSON.stringify({ model, messages, tools: TOOLS, temperature: 0.4 }), signal: AbortSignal.timeout(Math.max(1, Math.min(8_000, until - Date.now()))) });
       if (res.ok) return ((await res.json()) as any).choices[0].message;
       problem = `${model} replied ${res.status}`;
       if (res.status === 401 || res.status === 403) break;
@@ -48,7 +48,7 @@ function facts(ctx: Context) {
     about: { age: ctx.profile.ageRange, work: ctx.profile.employment, occupation: ctx.profile.occupation, goals: ctx.profile.goals, challenges: ctx.profile.challenges },
     this_month: { ...month(s), income_used: r(s.income), income_is_estimate: s.incomeIsEstimate, safe_to_spend: r(s.safe), safe_per_day: r(s.safePerDay), days_left: s.daysLeft, bills_still_to_come: r(s.billsLeft), held_for_goals: r(s.savingsLeft) },
     last_month: ctx.previous.hasData ? month(ctx.previous) : 'no data',
-    savings_total: r(s.savingsTotal), debt: r(s.debt),
+    savings_total: s.savingsTotal ? r(s.savingsTotal) : 'not told', total_debt_owed: s.debt ? r(s.debt) : 'not told',
     savings_goals: ctx.goals.map((g) => ({ id: g.id, name: g.name, target: r(g.target), saved: r(g.saved), by: g.target_date, needs_per_month: r(goalMonthly(g, ctx.today)) })),
     recent_transactions: ctx.txs.slice(0, 40).map((x) => `${x.date} ${x.kind} ${r(x.amount)} ${x.category} ${x.description}`),
     insights: ctx.insights.map((i) => `${i.title}. ${i.body}`),
@@ -59,6 +59,10 @@ const SYSTEM = `You are Nemo, a small round sea-green creature who keeps someone
 Rules:
 - Every rupee figure you state must come from FACTS, a tool result, or the user's own words, or be simple arithmetic on those. If a figure is missing, say so and ask for it.
 - Say when a figure is the user's estimate rather than recorded.
+- Safe to spend is what is left after spending, bills and goals. Going past it is not the same as going over income.
+- "not told" means unknown, never zero. Say you don't know and ask.
+- You can only do what your tools do: record income or spending, set monthly budgets, start goals and log money saved to them. You cannot move or transfer money, pay bills, or link accounts, so never offer to, including in NEXT.
+- Write in plain words. Never show field names from FACTS.
 - Two to four short sentences. No headings, tables or markdown. Use ₹ with Indian commas.
 - Give one useful next step tied to their figures. No generic motivation.
 - Use a tool only when the user clearly asks for that change or reports a payment. Never record a hypothetical. If the amount is unclear, ask.
@@ -108,7 +112,7 @@ async function runTool(name: string, json: string, ctx: Context, doer: Doer, act
     const date = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? String(v) : null);
     if (name === 'check_affordability') {
       const r = affordability(ctx.now, ctx.goals, paise(a.price), ctx.today);
-      return { verdict: r.verdict, safe_after: rupees(r.safeAfter), per_day_before: rupees(r.perDayBefore), per_day_after: rupees(r.perDayAfter), goal_at_risk: r.goalAtRisk };
+      return { verdict: r.verdict, ...(r.safeAfter < 0 ? { short_of_safe_to_spend_by: rupees(-r.safeAfter) } : { safe_to_spend_after: rupees(r.safeAfter) }), per_day_before: rupees(r.perDayBefore), per_day_after: rupees(r.perDayAfter), goal_at_risk: r.goalAtRisk };
     }
     if (name === 'add_transaction') {
       const kind = a.kind === 'income' ? 'income' : 'expense';
