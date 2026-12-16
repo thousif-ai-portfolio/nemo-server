@@ -64,3 +64,11 @@ test('if the AI is down, the built-in answers take over, and nothing is recorded
   assert.equal((await ask([503])).spent, 45_000);
   assert.equal((await ask([use('add_transaction', { kind: 'expense', amount: 450, category: 'eating-out', description: 'Lunch' }), 503])).spent, 45_000);
 });
+
+test('someone under 18 never reaches the AI', async () => {
+  script = [say('should not be used')]; seen = [];
+  const token = (await call('', 'POST', '/auth/guest')).token;
+  await call(token, 'PATCH', '/me', { profile: { ageRange: 'Under 18' } });
+  assert.notEqual((await call(token, 'POST', '/chat', { text: 'hello' })).message.content, 'should not be used');
+  assert.equal(seen.length, 0);
+});

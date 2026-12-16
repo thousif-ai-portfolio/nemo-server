@@ -50,7 +50,8 @@ End with a final line exactly like: MOOD: happy (or cheer, worried, thinking) | 
 
 export async function chat(text: string, ctx: Context, history: Turn[], doer: Doer): Promise<Reply> {
   const ai = aiConfig();
-  if (!ai) return answer(text, ctx, history, doer);
+  // AI services such as Gemini only allow use by adults.
+  if (!ai || ctx.profile.ageRange === 'Under 18') return answer(text, ctx, history, doer);
   const actions: Action[] = [];
   try {
     const messages: any[] = [{ role: 'system', content: `${SYSTEM}\n\nFACTS\n${JSON.stringify(facts(ctx))}` }, ...history.slice(-12).map((h) => ({ role: h.role, content: h.content })), { role: 'user', content: text }];
