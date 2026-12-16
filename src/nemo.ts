@@ -2,11 +2,29 @@ import { answer, list, type Action, type Context, type Doer, type Reply, type Tu
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './categories.ts';
 import { affordability, goalMonthly, rupees, type Summary } from './finance.ts';
 
-/** Any OpenAI-compatible service. Without one, Nemo uses the built-in answers. */
+/** Any OpenAI-compatible service. Without one, Nemo uses the built-in answers. LLM_MODEL can list backups, separated by commas. */
 export const aiConfig = () => {
   const { LLM_BASE_URL, LLM_API_KEY, LLM_MODEL } = process.env;
   return LLM_BASE_URL && LLM_API_KEY && LLM_MODEL ? { url: LLM_BASE_URL.replace(/\/$/, ''), key: LLM_API_KEY, model: LLM_MODEL } : null;
 };
+
+/** Free AI tiers are often briefly overloaded, so try again, moving to the next model each time. */
+async function complete(ai: NonNullable<ReturnType<typeof aiConfig>>, messages: unknown[], until: number): Promise<any> {
+  const models = ai.model.split(',').map((m) => m.trim());
+  let problem = 'ran out of time';
+  for (let i = 0; i < Math.max(3, models.length) && until - Date.now() > 1000; i++) {
+    if (i) await new Promise((done) => setTimeout(done, 400 * i));
+    const model = models[i % models.length];
+    try {
+      const res = await fetch(`${ai.url}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${ai.key}` }, body: JSON.stringify({ model, messages, tools: TOOLS, temperature: 0.4 }), signal: AbortSignal.timeout(Math.max(1, Math.min(12_000, until - Date.now()))) });
+      if (res.ok) return ((await res.json()) as any).choices[0].message;
+      problem = `${model} replied ${res.status}`;
+      if (res.status === 401 || res.status === 403) break;
+    } catch (e) { problem = `${model}: ${(e as Error).message}`; }
+    console.error('AI attempt failed:', problem);
+  }
+  throw new Error(problem);
+}
 
 const money = { type: 'number', description: 'Amount in rupees' };
 const tool = (name: string, description: string, properties: Record<string, unknown>, required: string[]) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
@@ -52,20 +70,20 @@ export async function chat(text: string, ctx: Context, history: Turn[], doer: Do
   const ai = aiConfig();
   // AI services such as Gemini only allow use by adults.
   if (!ai || ctx.profile.ageRange === 'Under 18') return answer(text, ctx, history, doer);
-  const actions: Action[] = [];
+  const actions: Action[] = [], until = Date.now() + 30_000;
+  // Lets the built-in answers pick up "what about 40000" if the service drops out mid-conversation.
+  const topic = /\bafford|should i buy|can i (buy|spend)\b/i.test(text) ? 'afford' : undefined;
   try {
     const messages: any[] = [{ role: 'system', content: `${SYSTEM}\n\nFACTS\n${JSON.stringify(facts(ctx))}` }, ...history.slice(-12).map((h) => ({ role: h.role, content: h.content })), { role: 'user', content: text }];
     for (let turn = 0; turn < 4; turn++) {
-      const res = await fetch(`${ai.url}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${ai.key}` }, body: JSON.stringify({ model: ai.model, messages, tools: TOOLS, temperature: 0.4 }), signal: AbortSignal.timeout(25_000) });
-      if (!res.ok) throw new Error(`AI service replied ${res.status}`);
-      const message = ((await res.json()) as any).choices[0].message;
+      const message = await complete(ai, messages, until);
       if (!message.tool_calls?.length) {
         const raw = String(message.content ?? '').trim();
         const tail = raw.match(/\n?\s*MOOD:\s*(\w+)\s*(?:\|\s*NEXT:\s*(.+))?\s*$/i);
         const clean = (tail ? raw.slice(0, tail.index) : raw).replace(/\*\*|^#+\s*/gm, '').trim();
         if (!clean) throw new Error('empty reply');
         const mood = (['happy', 'cheer', 'worried', 'thinking'] as const).find((m) => m === tail?.[1].toLowerCase()) ?? 'happy';
-        return { text: clean, mood, suggestions: tail?.[2] ? [tail[2].trim()] : [], actions };
+        return { text: clean, mood, suggestions: tail?.[2] ? [tail[2].trim()] : [], actions, topic };
       }
       messages.push(message);
       for (const call of message.tool_calls) messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(await runTool(call.function.name, call.function.arguments, ctx, doer, actions)) });

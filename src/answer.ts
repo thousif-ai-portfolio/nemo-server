@@ -86,6 +86,19 @@ function explain(text: string, ctx: Context, history: Turn[]): Reply {
   const needIncome = () => reply('I need your income before I can work that out. What do you take home each month?', 'thinking', ['I got 50000 salary']);
   const noSpending = () => reply("I don't have any spending recorded for this month yet, so I'd only be guessing. Add an expense or upload a bank statement and I can tell you.", 'thinking', ['I spent 250 on lunch', LEFT]);
 
+  const asked = t.match(/\b(?:in|for|during|of|last|from)\s+(january|february|march|april|may|june|july|august|september|october|november|december)\b/)?.[1];
+  if (asked && !amount) {
+    const name = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleString('en', { month: 'long', timeZone: 'UTC' });
+    if (asked === name(ctx.previous.month).toLowerCase() && ctx.previous.hasData) {
+      const c = ctx.previous.categories.find((x) => x.category === categoryIn(text));
+      return reply(`In ${name(ctx.previous.month)} you spent ${c ? `${rupees(c.spent)} on ${c.label}` : rupees(ctx.previous.spent)}.`, 'happy', ['Compare this month with last month']);
+    }
+    if (asked !== name(s.month).toLowerCase()) return reply(`I don't have ${capital(asked)} to hand, so I won't guess. I can talk about this month and last month here. Any earlier month you've added is under Money.`, 'thinking', [MOST]);
+  }
+  if (/\b(owe|owing|total debt)\b/.test(t)) {
+    const paid = s.categories.find((c) => c.category === 'debt')!.spent;
+    return reply(`${ctx.profile.debt ? `You told me you owe ${rupees(ctx.profile.debt)} in total.` : "You haven't told me how much you owe, so I can't say."}${paid ? ` I can see ${rupees(paid)} in repayments this month.` : ''}`, 'thinking', ['What are my monthly commitments?']);
+  }
   if (/\bafford|should i buy|can i (buy|spend)\b/.test(t) || (topic === 'afford' && amount && t.length < 40)) {
     if (!s.income) return needIncome();
     if (amount) return afford(amount, ctx);

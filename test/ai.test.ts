@@ -21,7 +21,7 @@ before(async () => {
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: next }] }));
     });
   }).listen(0);
-  Object.assign(process.env, { LLM_BASE_URL: `http://127.0.0.1:${port(ai)}/v1/`, LLM_API_KEY: 'test-key', LLM_MODEL: 'test-model' });
+  Object.assign(process.env, { LLM_BASE_URL: `http://127.0.0.1:${port(ai)}/v1/`, LLM_API_KEY: 'test-key', LLM_MODEL: 'test-model, backup-model' });
   db = await connect('', 'memory');
   app = createApp(db).listen(0);
 });
@@ -71,4 +71,19 @@ test('someone under 18 never reaches the AI', async () => {
   await call(token, 'PATCH', '/me', { profile: { ageRange: 'Under 18' } });
   assert.notEqual((await call(token, 'POST', '/chat', { text: 'hello' })).message.content, 'should not be used');
   assert.equal(seen.length, 0);
+});
+
+test('a busy AI is tried again with the backup model', async () => {
+  const { message } = await ask([503, say('Here now.')]);
+  assert.equal(message.content, 'Here now.');
+  assert.deepEqual(seen.map((x) => x.model), ['test-model', 'backup-model']);
+});
+
+test('a follow-up still works when the AI drops out mid-conversation', async () => {
+  const token = (await call('', 'POST', '/auth/guest')).token;
+  await call(token, 'PATCH', '/me', { profile: { incomes: [{ source: 'salary', amount: 5_000_000, frequency: 'monthly' }] } });
+  script = [say('Yes, you can.')];
+  const first = await call(token, 'POST', '/chat', { text: 'Can I afford 3000 for headphones?' });
+  const next = await call(token, 'POST', '/chat', { text: 'what about 90000', conversationId: first.conversationId });
+  assert.match(next.message.content, /Not this month/);
 });

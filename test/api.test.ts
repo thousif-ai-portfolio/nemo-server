@@ -115,3 +115,13 @@ test('deleting the account removes everything', async () => {
   assert.equal((await call(t, 'DELETE', '/me')).status, 200);
   assert.equal((await call(t, 'GET', '/me')).status, 401);
 });
+
+test("the built-in answers don't guess about debt or months they can't see", async () => {
+  const t = await guest();
+  const ask = async (text: string) => (await call(t, 'POST', '/chat', { text })).body.message.content;
+  const far = new Date(Date.parse(today) - 150 * 864e5).toLocaleString('en', { month: 'long', timeZone: 'UTC' });
+  assert.match(await ask(`What was my electricity bill in ${far}?`), /won't guess/);
+  assert.match(await ask('How much do I owe on my credit card?'), /haven't told me/);
+  await call(t, 'PATCH', '/me', { profile: { debt: 2_000_000 } });
+  assert.match(await ask('How much do I owe?'), /₹20,000/);
+});
