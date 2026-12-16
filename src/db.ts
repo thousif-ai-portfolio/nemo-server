@@ -21,6 +21,8 @@ export async function connect(url = process.env.DATABASE_URL, dir = process.env.
   if (url) {
     pg.types.setTypeParser(20, Number);
     const pool = new pg.Pool({ connectionString: url, max: 5 });
+    // Hosted databases pause when idle and drop open connections. Unhandled, that would stop the server; the pool simply reconnects.
+    pool.on('error', (e) => console.error('Database connection dropped:', e.message));
     await pool.query(SCHEMA);
     return { q: async (sql, params) => (await pool.query(sql, params)).rows, close: () => pool.end() };
   }
